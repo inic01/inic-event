@@ -1983,7 +1983,7 @@ html[data-role="agent"] #dtManualBox{display:none !important}   /* 「직접 판
           </div>
           <!-- 🔴 사은품 변경 (2026-10-28 사용자 요청) — 출고 전까지, 이 유형(포토리뷰/쿠팡)의 사은품과 예외사은품 중에서 같은 종류(사은품↔사은품, 상품권↔상품권)로만 바꿉니다. -->
           <div id="dtGiftForm" style="display:none;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#faf8f6">
-            <div style="font-size:12.5px;font-weight:800;margin-bottom:7px">사은품 변경 <span style="font-weight:600;color:var(--sub)">— 출고 전까지 · 사은품↔상품권도 가능</span></div>
+            <div style="font-size:12.5px;font-weight:800;margin-bottom:7px">사은품 변경 <span style="font-weight:600;color:var(--sub)">— 출고 전까지 · 사은품↔상품권, 포인트→사은품/상품권도 가능</span></div>
             <div id="dtGfNow" style="font-size:12px;color:var(--sub);margin-bottom:6px"></div>
             <select id="dtGfSel" style="padding:8px;width:100%;box-sizing:border-box;margin:3px 0 8px"></select>
             <label style="font-size:11.5px;font-weight:800;color:var(--sub);display:block">변경 사유 <span style="color:#c1121f">(필수)</span></label>
@@ -4200,7 +4200,10 @@ function giftEditChoices(e){
   const exSet=(t==="cp"&&e.event!=="month")?(GSET&&GSET.extraCp):(GSET&&GSET.extra);
   const ex=((exSet&&exSet[code])||[]).filter(g=>!cur.some(x=>x.label===g.label));
   /* 🔴 포인트(2026-11-02) — 포인트 건은 포인트끼리만 바꾸고, 다른 건은 포인트로 못 바꿉니다(공식몰 아이디를 받아야 해서 — 접수 취소 후 다시 접수 또는 수기접수) */
-  const same=g=>(rwOf(g.type)==="point")===(rwOf(e.rewardType)==="point");
+  /* 🔴 2026-11-30 사용자 요청 — 포인트 건도 사은품·상품권으로 바꿀 수 있습니다(상품권→사은품과 같이 사은품은 주소를 이어서 받고, 상품권은 주소 없음).
+     단, 지급예정·지급불가(pointState 있음)인 포인트 건은 공식몰 명단에 올라가 있어 포인트끼리만 — 반대로 사은품·상품권 건을 포인트로 바꾸는 것은 여전히 막습니다. */
+  const curPt=rwOf(e.rewardType)==="point", ptLocked=curPt&&!!e.pointState;
+  const same=g=>{ const gp=rwOf(g.type)==="point"; return curPt?(ptLocked?gp:true):!gp; };
   return { cur:cur.filter(same), ex:ex.filter(same) };
 }
 /* 🔴 2026-10-29 변경 기록(editLog) — 사은품 변경·고객정보 수정 때 사유 메모와 함께 건에 한 줄씩 쌓고(추가만, firestore.rules editLogOk), 상세의 「지난 응대 기록」 상자에 보입니다.
@@ -4228,7 +4231,7 @@ function giftEditOpen(){
   const e=ALL.find(x=>x._id===detailId); if(!e||!canEditInfo(e)) return;
   const rt=rwOf(e.rewardType), {cur,ex}=giftEditChoices(e);
   const op=(g,extra)=>{ const diff=g.type!==rt; return '<option value="'+admEsc(g.label)+'"'+(extra?' data-extra="1"':'')+(g.label===e.giftItem?' selected':'')+'>'
-    +admEsc(g.label)+' ('+REWARD_LABEL[g.type]+')'+(extra?' · 예외':'')+(diff?(rt==="coupon"?' — 사은품으로 변경(주소 입력 필요)':' — 상품권으로 변경(주소·배송비 삭제)'):'')+'</option>'; };
+    +admEsc(g.label)+' ('+REWARD_LABEL[g.type]+')'+(extra?' · 예외':'')+(diff?(g.type==="gift"?' — 사은품으로 변경(주소 입력 필요)':(rt==="point"?' — 상품권으로 변경(공식몰 아이디 지급 안 함)':' — 상품권으로 변경(주소·배송비 삭제)')):'')+'</option>'; };
   $("#dtGfNow").innerHTML='지금 사은품: <b>'+admEsc(e.giftItem||"-")+'</b> ('+admEsc(REWARD_LABEL[rt])+')';
   $("#dtGfSel").innerHTML=(cur.length?'<optgroup label="지금 사은품">'+cur.map(g=>op(g,false)).join("")+'</optgroup>':'')
     +(ex.length?'<optgroup label="'+(e.type==="coupang"&&e.event!=="month"?"쿠팡 ":"포토리뷰 ")+'예외사은품">'+ex.map(g=>op(g,true)).join("")+'</optgroup>':'');
@@ -4256,17 +4259,17 @@ async function giftEditSave(){
   const feeFrom=shipFeeOf(e);
   if(typeChg&&hit.type==="gift"){
     /* 상품권 → 사은품: 배송 주소가 필요하므로 고객정보 수정 창을 이어서 엽니다(주소를 넣고 저장하면 사은품 변경도 함께 저장) */
-    if(!confirm("상품권을 사은품으로 바꿉니다.\n\n"+from+"  →  "+to+(isEx?"  (예외사은품)":"")+"\n\n사은품은 배송 주소가 필요합니다. 확인을 누르면 고객정보 수정 창이 이어서 열립니다. 주소를 넣고 저장하면 사은품 변경도 함께 저장됩니다.")) return false;
-    GIFT_PENDING={ id, to, from, isEx, fee:(hit.fee==="선불"?"선불":"착불"), memo };
+    if(!confirm(REWARD_LABEL[rt]+"을(를) 사은품으로 바꿉니다.\n\n"+from+"  →  "+to+(isEx?"  (예외사은품)":"")+"\n\n사은품은 배송 주소가 필요합니다. 확인을 누르면 고객정보 수정 창이 이어서 열립니다. 주소를 넣고 저장하면 사은품 변경도 함께 저장됩니다.")) return false;
+    GIFT_PENDING={ id, to, from, isEx, fee:(hit.fee==="선불"?"선불":"착불"), memo, fromLabel:REWARD_LABEL[rt] };
     giftEditCancel(); infoEditOpen(true); return;
   }
   let patch, feeTo="", desc;
   if(typeChg){
-    /* 사은품 → 상품권: 배송 주소와 배송비를 지웁니다(상품권은 배송이 없음) */
-    if(!confirm("사은품을 상품권으로 바꿉니다.\n\n"+from+"  →  "+to+(isEx?"  (예외사은품)":"")+"\n\n배송 주소와 배송비가 지워지고, 출고 목록이 사은품(사방넷)에서 상품권으로 옮겨 갑니다.\n\n수정할까요?")) return false;
+    /* 사은품(또는 포인트) → 상품권: 배송 주소와 배송비를 지웁니다(상품권은 배송이 없음) */
+    if(!confirm(REWARD_LABEL[rt]+"을(를) 상품권으로 바꿉니다.\n\n"+from+"  →  "+to+(isEx?"  (예외사은품)":"")+"\n\n"+(rt==="point"?"포인트 지급 대상에서 빠지고, 출고 목록이 상품권으로 옮겨 갑니다.":"배송 주소와 배송비가 지워지고, 출고 목록이 사은품(사방넷)에서 상품권으로 옮겨 갑니다.")+"\n\n수정할까요?")) return false;
     patch={ ...base, rewardType:"coupon", address:"", nameAddrKey:null, kNA:null, shipFee:firebase.firestore.FieldValue.delete(),
       infoEditedAt:ts(), infoEditedBy:(ME&&ME.name)||"", infoEditedByUid:(ME&&ME.uid)||"", infoEditedFields:["주소(상품권 전환으로 삭제)"], infoEditCount:(parseInt(e.infoEditCount,10)||0)+1 };
-    desc="사은품 변경(사은품→상품권·주소 삭제) — "+from+" → "+to+(isEx?" (예외)":"");
+    desc="사은품 변경("+REWARD_LABEL[rt]+"→상품권"+(rt==="point"?"":"·주소 삭제")+") — "+from+" → "+to+(isEx?" (예외)":"");
   }else{
     /* 🔴 사은품마다 배송비(2026-10-28 사용자 결정) — 바꾼 사은품의 배송비로 같이 바꿉니다(사방넷 엑셀 착불/선불도 따라감). 사은품 건만 */
     feeTo=(rt==="gift"&&(hit.fee==="선불"||hit.fee==="착불")&&hit.fee!==feeFrom)?hit.fee:"";
@@ -4282,7 +4285,7 @@ async function giftEditSave(){
   btn.disabled=false;
   const loc=Object.assign({},patch); if(typeChg){ delete loc.shipFee; delete e.shipFee; }
   Object.assign(e,loc,{ giftEditedAt:new Date(), ...(typeChg?{ infoEditedAt:new Date() }:{}) });
-  logAccess("사은품 변경",[typeText(e),e.product||"-",from+" → "+to+(isEx?" (예외)":""),...(typeChg?["종류 변경 사은품→상품권"]:[]),...(feeTo?["배송비 "+feeFrom+" → "+feeTo]:[])].join(" · "),1);   // 사은품 이름·배송비만 — 개인정보·사유 없음
+  logAccess("사은품 변경",[typeText(e),e.product||"-",from+" → "+to+(isEx?" (예외)":""),...(typeChg?["종류 변경 "+REWARD_LABEL[rt]+"→상품권"]:[]),...(feeTo?["배송비 "+feeFrom+" → "+feeTo]:[])].join(" · "),1);   // 사은품 이름·배송비만 — 개인정보·사유 없음
   $("#dtReward").textContent=rwText(e);
   $("#dtFee").innerHTML=shipFeeBadge(e); if(typeChg){ $("#dtAddr").innerHTML=cell(e,"addr"); computeDups(); }
   infoEditFill(e); pastCallRender(e); renderActiveTab();
@@ -4296,10 +4299,10 @@ function infoEditOpen(pend){
   $("#dtEdName").value=e.name||""; $("#dtEdPhone").value=e.phone||""; $("#dtEdAddr").value=e.address||"";
   $("#dtEdAddrWrap").style.display=(PG||infoAddrEditable(e))?"":"none";
   $("#dtEdMemo").value=PG?PG.memo:"";
-  { const ptOn=e.rewardType==="point"&&e.pointState!=="planned";      // 지급예정 중에는 아이디를 고칠 수 없습니다(공식몰에 올리는 중)
+  { const ptOn=e.rewardType==="point"&&e.pointState!=="planned"&&!PG;      // 지급예정 중에는 아이디를 고칠 수 없습니다(공식몰에 올리는 중) · 사은품으로 바꾸는 중에는 아이디 칸 없음
     $("#dtEdPointWrap").style.display=ptOn?"":"none"; $("#dtEdPoint").value=e.pointId||""; $("#dtEdPointOk").checked=false; $("#dtEdPointRe").style.display=pointUnpayable(e)?"":"none"; }
   const pn=$("#dtEdPend");
-  if(PG){ pn.style.display=""; pn.innerHTML='사은품 변경 진행 중: <b>'+admEsc(PG.from)+' → '+admEsc(PG.to)+'</b> (상품권 → 사은품). <b>배송 주소</b>를 넣고 저장하면 사은품 변경도 함께 저장됩니다. 취소하면 아무것도 바뀌지 않습니다.'; }
+  if(PG){ pn.style.display=""; pn.innerHTML='사은품 변경 진행 중: <b>'+admEsc(PG.from)+' → '+admEsc(PG.to)+'</b> ('+admEsc(PG.fromLabel||"상품권")+' → 사은품). <b>배송 주소</b>를 넣고 저장하면 사은품 변경도 함께 저장됩니다. 취소하면 아무것도 바뀌지 않습니다.'; }
   else pn.style.display="none";
   $("#dtEdMsg").textContent=""; $("#dtEditForm").style.display="";
   (PG?$("#dtEdAddr"):$("#dtEdPhone")).focus();
@@ -4350,7 +4353,7 @@ async function infoEditSave(){
   if(!memo) return bad("변경 사유를 적어 주세요(예: 고객이 연락처를 잘못 입력해 정정 요청).");
   const phoneChanged=pk!==(e.phoneKey||mDigits(e.phone)), nameChanged=name!==String(e.name||"").trim(), addrChanged=addrOn&&addr!==String(e.address||"").trim();
   const phoneTextChanged=phone!==String(e.phone||"").trim();
-  const ptOn=e.rewardType==="point"&&e.pointState!=="planned", nid=ptOn?$("#dtEdPoint").value.trim():String(e.pointId||"").trim();
+  const ptOn=e.rewardType==="point"&&e.pointState!=="planned"&&!PG, nid=ptOn?$("#dtEdPoint").value.trim():String(e.pointId||"").trim();
   const idChanged=ptOn&&nid!==String(e.pointId||"").trim(), reQueue=ptOn&&pointUnpayable(e)&&$("#dtEdPointOk").checked;
   if(ptOn&&!POINT_ID_RE.test(nid)) return bad("공식몰 아이디 형식이 맞지 않습니다(영문·숫자로 시작, 4~60자).");
   if(!phoneTextChanged&&!nameChanged&&!addrChanged&&!idChanged&&!reQueue) return bad("바뀐 내용이 없습니다.");
@@ -4371,7 +4374,7 @@ async function infoEditSave(){
     +(nameChanged?"성함: "+(e.name||"-")+" → "+name+"\n":"")
     +(phoneChanged||phoneTextChanged?"연락처: "+(e.phone||"-")+" → "+phone+"\n":"")
     +(addrChanged?"주소: "+(e.address||"-")+" → "+addr+"\n":"")
-    +(PG?"사은품: "+PG.from+" → "+PG.to+" (상품권 → 사은품)\n":"")
+    +(PG?"사은품: "+PG.from+" → "+PG.to+" ("+(PG.fromLabel||"상품권")+" → 사은품)\n":"")
     +(idChanged?"공식몰 아이디를 고칩니다.\n":"")+((idChanged||reQueue)&&pointUnpayable(e)?"저장하면 부적합에서 빠지고 「적합(지급대상)」으로 돌아갑니다.\n":"")
     +"\n중복 확인 기준도 새 값으로 바뀝니다."+warn+"\n\n수정할까요?")) return false;
   const patch=Object.assign({ name, phone },
@@ -4388,7 +4391,7 @@ async function infoEditSave(){
   if(!addrOn&&!String(e.address||"").trim()){ delete patch.nameAddrKey; delete patch.kNA; }
   if(PG) Object.assign(patch,{ giftItem:PG.to, giftEditedFrom:PG.from, giftExtra:PG.isEx, rewardType:"gift", shipFee:PG.fee,
     giftEditedAt:firebase.firestore.FieldValue.serverTimestamp(), giftEditedBy:(ME&&ME.name)||"", giftEditedByUid:(ME&&ME.uid)||"", giftEditCount:(parseInt(e.giftEditCount,10)||0)+1 });
-  patch.editLog=editLogAdd(e, PG?"gift":"info", PG?("사은품 변경(상품권→사은품·주소 입력) — "+PG.from+" → "+PG.to+(PG.isEx?" (예외)":"")):("고객정보 수정 — "+fields.join("·")), memo);
+  patch.editLog=editLogAdd(e, PG?"gift":"info", PG?("사은품 변경("+(PG.fromLabel||"상품권")+"→사은품·주소 입력) — "+PG.from+" → "+PG.to+(PG.isEx?" (예외)":"")):("고객정보 수정 — "+fields.join("·")), memo);
   btn.disabled=true; msg.style.color="var(--sub)"; msg.textContent="저장 중…";
   try{
     const db=await initFirebase();
@@ -4401,7 +4404,7 @@ async function infoEditSave(){
   Object.assign(e,patch,{ infoEditedAt:new Date(), ...(PG?{ giftEditedAt:new Date() }:{}) });
   if(ptFixed){ e.pointFixedAt=new Date(); if(patch.pointState&&typeof patch.pointState==="object") delete e.pointState; logAccess("포인트 아이디 수정",pointUnpayable(e)?"지급불가 유지":"지급불가 → 재지급 대기",1); }   // 이름·아이디·사유는 남기지 않습니다
   GIFT_PENDING=null; $("#dtEdPend").style.display="none";
-  if(PG){ logAccess("사은품 변경",[typeText(e),e.product||"-",PG.from+" → "+PG.to+(PG.isEx?" (예외)":""),"종류 변경 상품권→사은품"].join(" · "),1); $("#dtReward").textContent=rwText(e); $("#dtFee").innerHTML=shipFeeBadge(e); }
+  if(PG){ logAccess("사은품 변경",[typeText(e),e.product||"-",PG.from+" → "+PG.to+(PG.isEx?" (예외)":""),"종류 변경 "+(PG.fromLabel||"상품권")+"→사은품"].join(" · "),1); $("#dtReward").textContent=rwText(e); $("#dtFee").innerHTML=shipFeeBadge(e); }
   logAccess("고객정보 수정",[typeText(e),e.product||"-",e.manual?"수기":"접수폼","항목: "+fields.join("·")].join(" · "),1);   // 이름·번호·주소·사유는 적지 않습니다
   $("#dtName").textContent=e.name||"(이름없음)"; $("#dtMeta").innerHTML="접수 "+fmtDate(e._date)+" · "+cell(e,"phone"); $("#dtAddr").innerHTML=cell(e,"addr");
   infoEditFill(e); msg.style.color="var(--ok,#12a150)"; msg.textContent=""; pastCallRender(e);

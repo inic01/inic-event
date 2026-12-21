@@ -4826,6 +4826,21 @@ async function mLgMore(){
 }
 window.mLgMore = mLgMore;
 
+/* ══════════ 라이브방송 구매 제외 (2026-12-21) ══════════
+   라이브방송 구매 고객은 포토리뷰 사은품이 함께 발송되어 접수 대상이 아닙니다. 고객 접수폼(eventApi)은 이미 막고 있고,
+   수기접수는 브라우저가 원장을 직접 읽어서 서버를 거치지 않으므로 여기서도 같은 목록(eventConfig/liveOrders)으로 막습니다.
+   목록을 못 읽으면 막지 않고 통과합니다(서버 liveOrderSet 과 같은 방침). 화면 차단일 뿐이라 서버·규칙 변경은 없습니다. */
+const M_LIVE_MSG = "라이브방송으로 구매한 주문입니다. 포토리뷰 사은품이 함께 발송되어 포토리뷰 이벤트 접수 대상이 아닙니다.";
+async function mLiveSet(){
+  try{
+    const db = await initFirebase();
+    const d = await db.collection("eventConfig").doc("liveOrders").get();
+    const keys = d.exists && Array.isArray((d.data() || {}).keys) ? d.data().keys : [];
+    return new Set(keys.map(k => mNormKey(k)).filter(Boolean));
+  }catch(err){ console.warn("라이브방송 목록을 읽지 못했습니다(막지 않고 통과)", err); return new Set(); }
+}
+const mIsLive = (set, ord) => !!(ord && set.has(mNormKey(ord)));
+
 /* ══════════ 1단계 · 찾기 ══════════ */
 
 async function mFind(){
@@ -4879,8 +4894,21 @@ async function mFind(){
       return;
     }
 
-    const rows = mDedupRows((snap.data() || {}).rows);
-    if(!rows.length) return bad("이 고객의 구매 행이 비어 있습니다.");
+    const rows0 = mDedupRows((snap.data() || {}).rows);
+    if(!rows0.length) return bad("이 고객의 구매 행이 비어 있습니다.");
+
+    /* 라이브방송 주문은 뺍니다. 전부 라이브방송이면 접수 못 하게 막습니다(고객 접수폼과 같은 기준) */
+    const liveSet = await mLiveSet();
+    const rows = rows0.filter(r => !mIsLive(liveSet, r.ord));
+    if(!rows.length){
+      msg.textContent = "";
+      $("#mFindResult").innerHTML =
+        `<div class="panel" style="background:#fdecec;border:1px solid #f3c6c6">
+           <h3 style="color:#b23b3b">접수할 수 없습니다 · 라이브방송 구매</h3>
+           <div class="hint" style="color:#8c4b4b"><b>${admEsc(label)}</b> — ${admEsc(M_LIVE_MSG)}</div>
+         </div>`;
+      return;
+    }
 
     const { groups, skipped } = mGroupRows(rows);
 
@@ -5584,6 +5612,8 @@ async function submitManual(){
     if(!source) return bad("판매처를 골라 주세요.");
     if(!reason) return bad("직접 등록은 사유(확인한 구매 증빙 내용)를 꼭 적어 주세요.");
     if(!M_IMG) return bad("직접 등록은 구매 증빙 이미지를 꼭 올려 주세요.");
+    /* 라이브방송 주문번호면 등록하지 않습니다(포토리뷰만 — 쿠팡 정품등록은 주문번호가 없음) */
+    if(type !== "coupang" && orderNo && mIsLive(await mLiveSet(), orderNo)) return bad(M_LIVE_MSG);
   }
 
   const phoneKey = mDigits(phone);

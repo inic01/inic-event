@@ -940,6 +940,13 @@ function fill(t, vals){
   return String(t).replace(/○○|○/g, m => (i < vals.length ? String(vals[i++]) : m));
 }
 
+/* 라이브방송·비밀링크 구매 안내(2026-12-24) — 관리자 「안내 문구」 liveBuy / secretBuy 에서 고칩니다. 기본 문구는 report.html DEFAULTS.notices 와 같은 문장(중복 쌍). */
+const LIVE_BUY_DFLT={
+  liveBuy:"라이브방송으로 구매하신 고객님께는 포토리뷰 사은품이 함께 발송되어, 포토리뷰 이벤트에 참여하실 수 없습니다.",
+  secretBuy:"비밀링크로 구매하신 고객님께는 포토리뷰 사은품이 함께 발송되어, 포토리뷰 이벤트에 참여하실 수 없습니다."
+};
+const liveKey=res=>(res&&res.kind==="secret")?"secretBuy":"liveBuy";   /* 옛 서버는 kind 를 안 보냄 → 라이브방송 문구 */
+
 /* 그 문구 아래에 카카오 상담 버튼을 붙일지 — 설정에서 켜고 끕니다. */
 function MSGK(key, dflt){
   const n = CFG && CFG.notices && CFG.notices[key];
@@ -2744,7 +2751,9 @@ async function lookupPurchase(){
       }
       if(why==="live"){
         /* 2026-12-17 라이브방송 구매 — 포토리뷰 사은품이 함께 발송되어 참여 대상이 아닙니다(담당자 확정 문구 · 서버 eventApi lookupOrder 가 보냄) */
-        ivNotice(rich("라이브방송으로 구매하신 고객님께는 포토리뷰 사은품이 함께 발송되어, 포토리뷰 이벤트에 참여하실 수 없습니다.")+(MSGK("noTarget",true)?ivKakao():""));
+        /* 2026-12-24 라이브방송·비밀링크 구분 — 서버가 res.kind(live|secret)를 보냄. 문구는 관리자 「안내 문구」 liveBuy/secretBuy(기본 = 아래 LIVE_BUY_DFLT) */
+        const lk=liveKey(res);
+        ivNotice(rich(MSGT(lk,LIVE_BUY_DFLT[lk]))+(MSGK(lk,true)?ivKakao():""));
         return;
       }
       if(why==="notarget" && isMo){
@@ -3822,7 +3831,7 @@ function showConnError(){ showPaused(""); }     /* 서버 연결 오류도 같�
   if(reason==="paused"){ showPaused(res && res.message); return; }
   if(reason==="unavailable"){ showConnError(); return; }
   if(reason==="notstore"){ showNotice("notstore","한달 사용후기는 아이닉 스마트스토어에서 구매하신 고객님만 참여하실 수 있습니다.\n구매하신 곳과 구매 정보를 다시 확인해 주세요."); return; }
-  if(reason==="live"){ showNotice("live","라이브방송으로 구매하신 고객님께는 포토리뷰 사은품이 함께 발송되어, 포토리뷰 이벤트에 참여하실 수 없습니다."); return; }   /* 2026-12-17 — 접수 단계에서 서버가 라이브방송 구매로 거절한 경우 */
+  if(reason==="live"){ const lk=liveKey(res); showNotice(lk,LIVE_BUY_DFLT[lk]); return; }   /* 2026-12-17 — 접수 단계에서 서버가 라이브방송 구매로 거절한 경우 */
   if(reason==="closed"){ showNotice("closed","현재 한달 사용후기 이벤트는 접수하지 않습니다.\n다른 이벤트는 처음 화면에서 선택해 주세요."); return; }
   if(reason==="image" && state.type==="coupang") reason="imageSn";
   const [key, dflt] = (reason && Object.prototype.hasOwnProperty.call(API_ERR, reason) && API_ERR[reason]) || API_ERR_ELSE;

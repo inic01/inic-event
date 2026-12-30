@@ -1651,6 +1651,28 @@ html[data-role="agent"] #dtManualBox{display:none !important}   /* 「직접 판
         </div>
         <div id="gfList" style="margin-top:10px"></div>
       </div>
+
+      <!-- 🔴 구매일자 고치기 (2026-12-30 담당자 요청) — 시트에 하루 늦게 올라온 건처럼 원장 구매일자가 실제와 다를 때, 주문번호 명단의 일자만 바로잡습니다.
+              확인(세어 보기만) → 같은 입력일 때만 「고치기」가 열림. 서버는 관리자·QA 만 받고, 「지금 원장 일자」인 줄만 바꿉니다. -->
+      <div class="panel" style="margin-top:14px" id="dfPanel">
+        <div class="ph"><h3>구매일자 고치기</h3></div>
+        <div class="hint">시트에서 가져온 <b>구매일자가 실제와 다른 고객</b>의 일자를 바로잡습니다.
+          (예: 풀필먼트 건이 다음 날 시트에 올라와 일자가 하루 밀려, 사은품이 바뀌는 날짜 기준에 잘못 걸릴 때)
+          ① 주문번호를 붙여 넣고 ② 지금 원장 일자와 바꿀 일자를 고른 뒤 ③ <b>확인</b>(아무것도 바뀌지 않습니다) → 숫자가 맞으면 <b>고치기</b>를 누르세요.</div>
+        <textarea id="dfOrders" rows="5" placeholder="주문번호를 한 줄에 하나씩 붙여 넣으세요 (엑셀에서 주문번호 열만 복사해 붙이면 됩니다 · 한 번에 500건까지)" autocomplete="off" spellcheck="false" aria-label="주문번호 명단"
+          style="width:100%;box-sizing:border-box;margin-top:11px;font-size:13px;font-family:inherit;padding:8px 10px;border:1px solid var(--line,#d9d9d9);border-radius:8px;resize:vertical"></textarea>
+        <div class="filters" style="margin-top:9px">
+          <label style="font-size:13px">지금 원장 일자 <input type="date" id="dfFrom" style="font-size:13px"></label>
+          <span style="font-size:13px;color:var(--sub)">→</span>
+          <label style="font-size:13px">바꿀 일자 <input type="date" id="dfTo" style="font-size:13px"></label>
+          <button id="dfCheck" class="sm">확인</button>
+          <button id="dfApply" class="sm primary" disabled>고치기</button>
+          <span id="dfState" style="font-size:12.5px;font-weight:800"></span>
+        </div>
+        <div id="dfList" style="margin-top:10px"></div>
+        <div class="care">원장에서 <b>「지금 원장 일자」인 줄만</b> 바뀌고, 이름·연락처·제품 등 다른 칸과 명단에 없는 고객은 그대로입니다. 잘못 고쳤으면 두 일자를 서로 바꿔 같은 방법으로 되돌리세요.
+          <b>이미 접수된 건의 사은품은 바뀌지 않습니다</b> — 접수 상세의 「사은품 변경」(출고 전까지)으로 바꾸세요. 이미 구매조회를 해 둔 고객은 최대 3시간 뒤에 반영될 수 있습니다. 접근 기록에 날짜와 건수만 남습니다.</div>
+      </div>
     </div>
   </section>
 
@@ -9344,6 +9366,72 @@ async function pgsDelete(){
   syncStatus();
 }
 
+/* 🔴 구매일자 고치기 (2026-12-30) — 「확인」(세어 보기만) → **같은 입력 그대로**일 때만 「고치기」가 열림 → 확인창 → 서버가 일자만 바꿈.
+   서버(ordersApi dateFix)가 관리자·QA 만 받고, 「지금 원장 일자」인 줄만 바꿉니다. 서버가 준 글자는 모두 이스케이프합니다. 같은 명단으로 다시 눌러도 결과가 같습니다. */
+const DF_MAX = 500;
+let dfChecked = null;
+function dfList(){                                                    // 붙여 넣은 칸 → 주문번호 목록(빈 줄·같은 번호 정리)
+  const seen = new Set(), out = [];
+  ($("#dfOrders").value || "").split(/[\r\n,;\t]+/).forEach(s => { s = s.trim(); const k = s.toUpperCase().replace(/[\s\-.\/]/g, ""); if(k && !seen.has(k)){ seen.add(k); out.push(s); } });
+  return out;
+}
+const dfSig = () => dfList().join("\n") + "|" + $("#dfFrom").value + "|" + $("#dfTo").value;
+function dfSay(m, c){ const s = $("#dfState"); s.textContent = m; s.style.color = c || "var(--sub)"; }
+function dfReset(){ dfChecked = null; $("#dfApply").disabled = true; $("#dfList").innerHTML = ""; dfSay(""); }
+async function dfRun(apply){
+  const orders = dfList(), from = $("#dfFrom").value, to = $("#dfTo").value;
+  const bad = m => dfSay(m, "var(--bad,#c1121f)");
+  if(!orders.length){ bad("주문번호를 붙여 넣어 주세요."); return; }
+  if(orders.length > DF_MAX){ bad("한 번에 " + DF_MAX + "건까지입니다. 지금 " + orders.length.toLocaleString() + "건이라 나눠서 해 주세요."); return; }
+  if(!from || !to){ bad("지금 원장 일자와 바꿀 일자를 모두 골라 주세요."); return; }
+  if(from === to){ bad("지금 원장 일자와 바꿀 일자가 같습니다."); return; }
+  if(apply){
+    /* 🔴 확인한 입력과 다르면 막습니다 — 명단·날짜를 바꾸고 그대로 누르는 사고를 막습니다 */
+    if(dfChecked !== dfSig()){ $("#dfApply").disabled = true; dfChecked = null; bad("입력이 바뀌었습니다. 「확인」을 다시 눌러 주세요."); return; }
+    if(!confirm("원장에서 일자가 " + from + " 인 줄을 " + to + " 로 고칩니다.\n\n명단 " + orders.length.toLocaleString() + "건 중 일자가 " + from + " 인 줄만 바뀝니다.\n되돌리려면 두 날짜를 바꿔 같은 방법으로 다시 하면 됩니다.\n\n계속할까요?")) return;
+  }
+  $("#dfCheck").disabled = true; $("#dfApply").disabled = true; dfSay(apply ? "고치는 중…" : "세는 중…");
+  let r; try{ r = await ordApi({action:"dateFix", orders, from, to, apply}); } finally { $("#dfCheck").disabled = false; }
+  if(!r || !r.ok){
+    const why = (r && r.reason) || "";
+    if(apply) $("#dfApply").disabled = dfChecked !== dfSig();
+    bad(why === "forbidden" ? "관리자만 할 수 있습니다." : why === "date" ? "날짜 형식을 확인해 주세요."
+      : why === "same" ? "지금 원장 일자와 바꿀 일자가 같습니다." : why === "future" ? "바꿀 일자가 오늘보다 뒤입니다."
+      : why === "input" ? "주문번호를 붙여 넣어 주세요." : why === "toomany" ? "한 번에 " + DF_MAX + "건까지입니다."
+      : why === "auth" ? "로그인이 풀렸습니다. 새로고침 후 다시 해 주세요." : why === "network" ? "네트워크 오류입니다. 다시 눌러 주세요."
+      : ((r && r.message) || "실패했습니다."));
+    return;
+  }
+  const row = (k, v) => '<tr><td style="color:var(--sub)">' + k + '</td><td style="text-align:right">' + v + '</td></tr>';
+  const en = r.entries || {total:0, shipped:0, byGift:{}};
+  const gifts = Object.keys(en.byGift || {}).map(g => admEsc(g) + " " + en.byGift[g] + "건").join(" · ");
+  const table = '<table class="mini">'
+    + row("붙여 넣은 주문번호", '<b>' + r.listed.toLocaleString() + '건</b>')
+    + row("원장에서 찾음 / 못 찾음", '<b>' + r.found.toLocaleString() + '</b> / ' + r.notFound.toLocaleString())
+    + row("일자가 " + admEsc(from) + " 인 줄", '<b>' + r.rowsFrom.toLocaleString() + '개</b>')
+    + row("일자가 달라 그대로 두는 줄", r.rowsOtherDate.toLocaleString() + '개')
+    + row("이미 접수된 건", en.total.toLocaleString() + '건 (출고됨 ' + en.shipped.toLocaleString() + '건)' + (gifts ? '<br><span style="color:var(--sub)">' + gifts + '</span>' : ''))
+    + '</table>'
+    + (r.notFound ? '<div class="hint" style="margin-top:8px">원장에서 못 찾은 주문번호 ' + r.notFound.toLocaleString() + '건' + (r.notFoundList.length < r.notFound ? ' (앞 ' + r.notFoundList.length + '건)' : '') + ': <b>' + r.notFoundList.map(admEsc).join(", ") + '</b><br>번호를 잘못 붙였거나, 아직 시트에서 가져오지 않은 주문일 수 있습니다.</div>' : '');
+  if(!apply){
+    if(!r.rowsDistinct){
+      dfSay("고칠 줄이 없습니다 — 일자가 " + from + " 인 줄이 없습니다(이미 고쳤거나 일자가 다른 주문).");
+      $("#dfList").innerHTML = table;
+      return;
+    }
+    dfChecked = dfSig();
+    $("#dfApply").disabled = false;
+    dfSay("고칠 줄 " + r.rowsDistinct.toLocaleString() + "개", "var(--bad,#c1121f)");
+    $("#dfList").innerHTML = table + '<div class="care" style="margin-top:8px">아직 <b>아무것도 바꾸지 않았습니다.</b> 위 숫자가 맞으면 <b>고치기</b>를 누르세요.</div>';
+    return;
+  }
+  dfChecked = null;
+  dfSay("✔ " + r.rowsDistinct.toLocaleString() + "줄의 일자를 " + from + " → " + to + " 로 고쳤습니다 (문서 " + r.docs.toLocaleString() + "개)", "var(--ok)");
+  $("#dfList").innerHTML = table.replace("그대로 두는 줄", "그대로 둔 줄")
+    + '<div class="care" style="margin-top:8px">이미 구매조회를 해 둔 고객은 최대 3시간 뒤에 반영될 수 있습니다.'
+    + (en.total ? ' <b>이미 접수된 ' + en.total.toLocaleString() + '건의 사은품은 바뀌지 않았습니다</b> — 필요하면 접수 상세의 「사은품 변경」(출고 전까지)으로 바꾸세요.' : '') + '</div>';
+}
+
 async function purgeGo(){
   const from = $("#purgeFrom").value, to = $("#purgeTo").value;
   if(!from || !to){ $("#purgeState").textContent="시작일과 종료일을 모두 골라 주세요."; return; }
@@ -10033,6 +10121,9 @@ $("#pgsList").addEventListener("change", e => {                      // 체크 �
   $("#pgsDel").disabled = !document.querySelector("#pgsList .pgsChk:checked");
 });
 ["#purgeFrom","#purgeTo"].forEach(x => $(x).addEventListener("change", purgeReset));
+$("#dfCheck").addEventListener("click", () => dfRun(false));          // 구매일자 고치기(2026-12-30)
+$("#dfApply").addEventListener("click", () => dfRun(true));
+["#dfOrders","#dfFrom","#dfTo"].forEach(x => ["input","change"].forEach(ev => $(x).addEventListener(ev, dfReset)));
 const ordTab=document.querySelector('#tabs .tab[data-tab="orders"]');
 if(ordTab) ordTab.addEventListener("click", ()=>{ syncStatus(); mkRender(); lgcStatus(); pgaStatus(); });
 

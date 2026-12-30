@@ -1673,6 +1673,25 @@ html[data-role="agent"] #dtManualBox{display:none !important}   /* 「직접 판
         <div class="care">원장에서 <b>「지금 원장 일자」인 줄만</b> 바뀌고, 이름·연락처·제품 등 다른 칸과 명단에 없는 고객은 그대로입니다. 잘못 고쳤으면 두 일자를 서로 바꿔 같은 방법으로 되돌리세요.
           <b>이미 접수된 건의 사은품은 바뀌지 않습니다</b> — 접수 상세의 「사은품 변경」(출고 전까지)으로 바꾸세요. 이미 구매조회를 해 둔 고객은 최대 3시간 뒤에 반영될 수 있습니다. 접근 기록에 날짜와 건수만 남습니다.</div>
       </div>
+
+      <!-- 🔴 판매처 다시 맞추기 (2026-12-30 업체 요청) — 시트의 판매처를 잘못 입력했다가 고쳤는데 그 사이 가져간 줄이 오타로 저장됐을 때, 시트의 지금 판매처로 맞춥니다.
+              확인(세어 보기만) → 같은 입력일 때만 「맞추기」가 열림. 서버는 관리자·QA 만 받고, **판매처 칸만** 바꿉니다(일자·이름·연락처는 그대로). -->
+      <div class="panel" style="margin-top:14px" id="sfPanel">
+        <div class="ph"><h3>판매처 다시 맞추기</h3></div>
+        <div class="hint">시트의 판매처를 <b>잘못 입력했다가 고쳤는데</b>, 그 사이 가져간 줄에 잘못된 판매처가 저장돼 있을 때 씁니다. (시트를 고쳐도 이미 가져온 줄은 자동으로 안 바뀝니다)
+          ① <b>시트의 일자</b> 범위를 고르고(예: 하루면 시작일·종료일을 같게) ② <b>확인</b>(아무것도 바뀌지 않습니다) → 「저장된 판매처 → 시트의 판매처」 표를 보고 맞으면 <b>맞추기</b>를 누르세요.</div>
+        <div class="filters" style="margin-top:11px">
+          <label style="font-size:13px">시트 일자 <input type="date" id="sfFrom" style="font-size:13px"></label>
+          <span style="font-size:13px;color:var(--sub)">~</span>
+          <label style="font-size:13px"><input type="date" id="sfTo" style="font-size:13px" aria-label="종료일"></label>
+          <button id="sfCheck" class="sm">확인</button>
+          <button id="sfApply" class="sm primary" disabled>맞추기</button>
+          <span id="sfState" style="font-size:12.5px;font-weight:800"></span>
+        </div>
+        <div id="sfList" style="margin-top:10px"></div>
+        <div class="care"><b>판매처 칸만</b> 시트의 지금 값으로 바뀝니다. 일자·이름·연락처 등 다른 칸은 그대로이고(「구매일자 고치기」로 고친 일자도 그대로), <b>시트에 판매처가 비어 있는 줄은 건드리지 않습니다.</b> 시트를 읽으므로 몇십 초 걸릴 수 있습니다. 한 번에 31일까지입니다.
+          <b>이미 접수된 건에 저장된 판매처는 바뀌지 않습니다.</b> 고객DB에 아직 없는 줄은 이 기능이 넣지 않으니 「지금 가져오기」를 누르세요. 접근 기록에 날짜·건수·판매처 이름만 남습니다.</div>
+      </div>
     </div>
   </section>
 
@@ -9432,6 +9451,66 @@ async function dfRun(apply){
     + (en.total ? ' <b>이미 접수된 ' + en.total.toLocaleString() + '건의 사은품은 바뀌지 않았습니다</b> — 필요하면 접수 상세의 「사은품 변경」(출고 전까지)으로 바꾸세요.' : '') + '</div>';
 }
 
+/* 🔴 판매처 다시 맞추기 (2026-12-30) — 「확인」(세어 보기만) → **같은 범위 그대로**일 때만 「맞추기」가 열림 → 확인창 → 서버가 판매처 칸만 바꿈.
+   서버(ordersApi srcFix)가 관리자·QA 만 받고, 시트를 읽어 시트 일자가 범위 안인 줄의 판매처만 시트 값으로 맞춥니다. 서버가 준 글자는 모두 이스케이프합니다. */
+let sfChecked = null;
+const sfSig = () => $("#sfFrom").value + "|" + $("#sfTo").value;
+function sfSay(m, c){ const s = $("#sfState"); s.textContent = m; s.style.color = c || "var(--sub)"; }
+function sfReset(){ sfChecked = null; $("#sfApply").disabled = true; $("#sfList").innerHTML = ""; sfSay(""); }
+async function sfRun(apply){
+  const from = $("#sfFrom").value, to = $("#sfTo").value;
+  const bad = m => sfSay(m, "var(--bad,#c1121f)");
+  if(!from || !to){ bad("시트 일자의 시작일과 종료일을 모두 골라 주세요."); return; }
+  if(from > to){ bad("시작일이 종료일보다 늦습니다."); return; }
+  if(apply){
+    /* 🔴 확인한 범위와 다르면 막습니다 — 날짜를 바꾸고 그대로 누르는 사고를 막습니다 */
+    if(sfChecked !== sfSig()){ $("#sfApply").disabled = true; sfChecked = null; bad("범위가 바뀌었습니다. 「확인」을 다시 눌러 주세요."); return; }
+    if(!confirm("시트 일자가 " + from + (from === to ? "" : " ~ " + to) + " 인 줄의 판매처를 시트의 지금 값으로 맞춥니다.\n\n판매처 칸만 바뀌고 일자·이름·연락처 등은 그대로입니다.\n바로 앞의 「확인」 표대로 바뀝니다. 계속할까요?")) return;
+  }
+  $("#sfCheck").disabled = true; $("#sfApply").disabled = true; sfSay(apply ? "맞추는 중… (몇십 초 걸릴 수 있습니다)" : "시트를 읽는 중… (몇십 초 걸릴 수 있습니다)");
+  let r; try{ r = await ordApi({action:"srcFix", from, to, apply}); } finally { $("#sfCheck").disabled = false; }
+  if(!r || !r.ok){
+    const why = (r && r.reason) || "";
+    if(apply) $("#sfApply").disabled = sfChecked !== sfSig();
+    bad(why === "forbidden" ? "관리자만 할 수 있습니다." : why === "date" ? "날짜 형식을 확인해 주세요."
+      : why === "range" ? "시작일이 종료일보다 늦습니다." : why === "future" ? "종료일이 오늘보다 뒤입니다."
+      : why === "toolong" ? "한 번에 31일까지입니다. 기간을 나눠 주세요." : why === "toomany" ? "줄이 너무 많습니다(" + ((r && r.n) || 0).toLocaleString() + "줄). 기간을 줄여 주세요."
+      : why === "auth" ? "로그인이 풀렸습니다. 새로고침 후 다시 해 주세요." : why === "network" ? "네트워크 오류입니다. 다시 눌러 주세요."
+      : ((r && r.message) || "실패했습니다."));
+    return;
+  }
+  const row = (k, v) => '<tr><td style="color:var(--sub)">' + k + '</td><td style="text-align:right">' + v + '</td></tr>';
+  const nm = v => v ? admEsc(v) : '<span style="color:var(--sub)">(비어 있음)</span>';
+  const pairs = Array.isArray(r.pairs) ? r.pairs : [];
+  const table = '<table class="mini">'
+    + row("시트 일자 " + admEsc(from) + (from === to ? "" : " ~ " + admEsc(to)) + " 인 줄", '<b>' + r.sheetRows.toLocaleString() + '개</b>')
+    + row("저장된 판매처가 시트와 이미 같음", r.same.toLocaleString() + '개')
+    + row("시트에 판매처가 비어 있어 건너뜀", r.blank.toLocaleString() + '개')
+    + row("고객DB에 아직 없음(「지금 가져오기」로 들어옴)", r.notInLedger.toLocaleString() + '개')
+    + row(apply ? "맞춘 줄" : "맞출 줄", '<b>' + r.rowsDistinct.toLocaleString() + '개</b>')
+    + '</table>'
+    + (pairs.length ? '<div style="margin:10px 0 4px;font-weight:800;font-size:12.5px">저장된 판매처 → 시트의 판매처</div>'
+        + '<div class="tablewrap"><table class="data"><thead><tr><th>저장된 판매처</th><th></th><th>시트의 판매처</th><th>줄 수</th></tr></thead><tbody>'
+        + pairs.map(p => '<tr><td>' + nm(p.from) + '</td><td>→</td><td><b>' + admEsc(p.to) + '</b></td><td style="text-align:right">' + Number(p.n).toLocaleString() + '</td></tr>').join("")
+        + '</tbody></table></div>' + (r.pairsMore ? '<div class="hint">그 밖에 ' + r.pairsMore + '가지 더 있습니다(앞 ' + pairs.length + '가지만 보여 드립니다).</div>' : '') : '');
+  if(!apply){
+    if(!r.rowsDistinct){
+      sfSay("맞출 줄이 없습니다 — 저장된 판매처가 시트와 모두 같거나, 시트의 판매처가 비어 있습니다.");
+      $("#sfList").innerHTML = table;
+      return;
+    }
+    sfChecked = sfSig();
+    $("#sfApply").disabled = false;
+    sfSay("맞출 줄 " + r.rowsDistinct.toLocaleString() + "개", "var(--bad,#c1121f)");
+    $("#sfList").innerHTML = table + '<div class="care" style="margin-top:8px">아직 <b>아무것도 바꾸지 않았습니다.</b> 위 표의 「시트의 판매처」가 맞는 값이면 <b>맞추기</b>를 누르세요. 시트가 아직 틀려 있으면 시트를 먼저 고치세요.</div>';
+    return;
+  }
+  sfChecked = null;
+  sfSay("✔ " + r.rowsDistinct.toLocaleString() + "줄의 판매처를 시트 값으로 맞췄습니다 (문서 " + r.docs.toLocaleString() + "개)", "var(--ok)");
+  $("#sfList").innerHTML = table
+    + '<div class="care" style="margin-top:8px">「확인」을 다시 눌러 맞출 줄이 0개인지 보세요. <b>이미 접수된 건에 저장된 판매처는 바뀌지 않았습니다</b>.</div>';
+}
+
 async function purgeGo(){
   const from = $("#purgeFrom").value, to = $("#purgeTo").value;
   if(!from || !to){ $("#purgeState").textContent="시작일과 종료일을 모두 골라 주세요."; return; }
@@ -10124,6 +10203,9 @@ $("#pgsList").addEventListener("change", e => {                      // 체크 �
 $("#dfCheck").addEventListener("click", () => dfRun(false));          // 구매일자 고치기(2026-12-30)
 $("#dfApply").addEventListener("click", () => dfRun(true));
 ["#dfOrders","#dfFrom","#dfTo"].forEach(x => ["input","change"].forEach(ev => $(x).addEventListener(ev, dfReset)));
+$("#sfCheck").addEventListener("click", () => sfRun(false));          // 판매처 다시 맞추기(2026-12-30)
+$("#sfApply").addEventListener("click", () => sfRun(true));
+["#sfFrom","#sfTo"].forEach(x => ["input","change"].forEach(ev => $(x).addEventListener(ev, sfReset)));
 const ordTab=document.querySelector('#tabs .tab[data-tab="orders"]');
 if(ordTab) ordTab.addEventListener("click", ()=>{ syncStatus(); mkRender(); lgcStatus(); pgaStatus(); });
 
